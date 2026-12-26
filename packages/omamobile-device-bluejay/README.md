@@ -1,22 +1,59 @@
 <!-- SPDX-License-Identifier: MIT -->
-# omamobile-device-bluejay
+# Pixel 6a first-light policy
 
-Omarchy Mobile's first userspace package for the Google Pixel 6a (codename bluejay, Tensor / gs101), the package `device/bluejay/device.conf` names. It hides the Android partitions from desktop tools, holds the USB address, keeps suspend on suspend-to-idle, and gives pacman the same `[omamobile]` repository as the Pixel 7 Pro. It does not drive the radio, the charger, or a camera, it enables no service, it loads no driver, and it does not mark a boot slot successful.
+**This package alone is not a supported Pixel 6a install.** It is the package
+`device/bluejay/device.conf` names, so `tools/build-rootfs` can build a 6a
+image with the `[omamobile]` repository configured. Version 0.2.0 has been
+built and its `test/all` run on a laptop only: it has not been installed or
+booted on a phone.
 
-**No Pixel 6a has run it.** Its board DTS ([kernel #179](https://github.com/derekross/linux-omarchy-mobile/pull/179)) is merged without a boot, and this package follows the same way: every file is a copy of one that runs on the Pixel 6 Pro (raven, the same SoC) or the Pixel 7 Pro, and `test/all` checks the copies. The first boot's `tools/phone-smoke` report goes to [issue #348](https://github.com/derekross/omarchy-mobile/issues/348), the 6a's own thread, and [device/bluejay/NOTES.md](../../device/bluejay/NOTES.md).
+It follows the Pixel 6 package (`omamobile-device-oriole` 0.2.2) file for file
+and starts from the first-light draft in
+[#346](https://github.com/omamobile/omamobile/pull/346). Installation stages
+files only and enables no services. The optional `omamobile-setup-system`
+configures locale and time and enables timesyncd.
 
-| Path | Installs to | What it does |
-| --- | --- | --- |
-| `vendor/udev/rules.d/10-omamobile-storage.rules` | `/usr/lib/udev/rules.d` | Hides `sda` and every Android partition except `userdata` from desktop tools. Same rule as the Pixel 7 Pro. The initramfs stops its guard loop before `switch_root`; the kernel's read-only flags are what remain |
-| `vendor/systemd/network/20-usb-gadget.network` | `/usr/lib/systemd/network` | Sets usb0 to 172.16.42.1/24 after handover, as the last gateway. A replug may need a reboot: this package does not close the Type-C chip's USB2 switch again (raven's package does for its MAX77759, through a service; the 6a's chip, bus and address are unread) |
-| `vendor/systemd/logind.conf.d/10-omamobile-power-key.conf` | `/usr/lib/systemd/logind.conf.d` | A short power press does not power the phone off. Same drop-in as the Pixel 7 Pro. The long press stays the PMIC reset |
-| `vendor/systemd/sleep.conf.d/10-omamobile.conf` | `/usr/lib/systemd/sleep.conf.d` | Suspend means suspend-to-idle: the firmware advertises PSCI SYSTEM_SUSPEND, so the kernel offers `deep`, but Linux has no gs101 sleep sequence and the Pixel 6 Pro doesn't wake from it. No hibernation. Same drop-in as the Pixel 6 Pro package; bluejay's bootargs don't set `mem_sleep_default`, as oriole's don't, so this file is what keeps a `systemctl suspend` on s2idle |
-| `vendor/NetworkManager/conf.d/10-omamobile-usb.conf` | `/usr/lib/NetworkManager/conf.d` | Keeps NetworkManager off that link |
-| `etc/omamobile-mirrorlist` | `/etc/pacman.d/omamobile-mirrorlist` | Where pacman finds the `[omamobile]` repository. Same file as the Pixel 7 Pro package |
-| `omamobile-device-bluejay.install` | pacman hook | Adds `[omamobile]` to `pacman.conf` before `[omarchy]`, once. Same script as the Pixel 7 Pro package |
-| `src/reboot-to.c` | `/usr/bin/reboot-to` | Reboot with a reason the bootloader understands. On a first boot the reason most likely isn't stored: the descriptor lists no `INITRAMFS_MODULES`, and raven's records that without its PMIC and reboot-mode modules `reboot-to bootloader` just boots slot B again, so fastboot is by the buttons. Same bytes as the Pixel 7 Pro package; the test checks |
-| `device.conf` | `/usr/share/omamobile/device.conf` | The descriptor, the same bytes as `device/bluejay/device.conf` |
+## What it installs
 
-`./build [DIR]` compiles `reboot-to` from this directory, `./install DESTDIR [DIR]` stages the files, and `test/all` checks the copies when it is run from the repository.
+- `reboot-to`, the storage udev rules, the usb0 address (172.16.42.1, with USB
+  as the last gateway at metric 2000) and NetworkManager kept off usb0: the
+  same files as the other device packages. The storage rules continue the
+  initramfs's read-only guard; they do not set partitions read-only
+  themselves, so a guarded initramfs and a matching kernel are prerequisites.
+- `device.conf`, a copy of the descriptor, at `/usr/share/omamobile/device.conf`.
+- A coldplug blacklist, `omamobile-bluejay-bringup.conf`: the list the tested
+  development root used (`device/bluejay/bringup/vendor/modprobe.d/`), which
+  keeps the SPI and ALIX touch, PCIe and BCM4389 Wi-Fi, Panfrost and its
+  clock, gs-decon, the USB-C controller, the charger and the modem drivers
+  from loading by themselves. It is `blacklist` only: an explicit `modprobe`
+  still works, for an attended, staged start. The historical
+  `options salixp alix_stage=0` line is not carried, since the merged driver
+  ([kernel #229](https://github.com/omamobile/linux-omamobile/pull/229)) has
+  no staging option. Built-in drivers are outside modprobe policy.
+- All four sleep modes disabled, and logind ignoring the power key, its long
+  press, the suspend key and idle: the development root's settings. Suspend
+  is unqualified on bluejay.
+- UPower's critical action set to PowerOff. Power-off has not been qualified
+  on bluejay and may restart the phone.
 
-Not in this package: `omamobile-bootctl` and the boot-success marker (marking slot B on the gs101 phones is on hold, [#252](https://github.com/derekross/omarchy-mobile/issues/252); without the source, `bin/omamobile initramfs` builds its freestanding helpers, as for oriole), the USB rescue, Wi-Fi, the charger, haptics, the display's module options, cameras, any modprobe blacklist, and the slot-B image hook. Each comes in when a booted 6a has given it a runbook and the evidence.
+## What it leaves out
+
+With this package alone the phone comes up to USB networking and SSH. The
+screen stays on the retained boot framebuffer, and touch, Wi-Fi and the GPU
+do not start. The development startup that brings those up on one tested
+handset lives in `device/bluejay/bringup/`, pinned to its own kernel release,
+and is not installed here ([UPSTREAM](../../device/bluejay/UPSTREAM.md)).
+
+There is no `omamobile-bootctl` and no boot-success marker: marking slot B on
+the gs101 phones is on hold
+([#252](https://github.com/omamobile/omamobile/issues/252)). On an unmarked
+slot B the bootloader can use up its retries and select slot A; with Linux on
+`userdata`, stock on slot A is not a working way back without restoring
+`userdata` on purpose. No watchdog setting, battery startup, radio, charging,
+haptics, audio, sensors or camera service is included.
+
+Version 0.2.0 sorts above the 0.1.x development packages that ran on the
+tested handset. Those carried startup files this package does not; replacing
+one needs an attended migration, not a routine upgrade.
+
+Run `test/all` for a native helper build and the staged installation checks.
