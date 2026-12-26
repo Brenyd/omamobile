@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* The merged ALIX touch path (linux-omamobile #229): USI11 in SPI mode, SPI11
+ * and the touch controller. The historical input-controller and input-alix
+ * overlays belong to the older development kernel and replace the bootargs;
+ * this one only sets status. spi_s3c64xx and salixp stay blacklisted, so
+ * nothing probes until they are loaded by hand. Not run on a phone yet.
+ */
+/dts-v1/;
+/plugin/;
+
+/ {
+	fragment@0 {
+		target-path = "/soc@0/usi@10d400c0";
+		__overlay__ {
+			status = "okay";
+		};
+	};
+	fragment@1 {
+		target-path = "/soc@0/usi@10d400c0/spi@10d40000";
+		__overlay__ {
+			status = "okay";
+		};
+	};
+	fragment@2 {
+		target-path = "/soc@0/usi@10d400c0/spi@10d40000/touchscreen@0";
+		__overlay__ {
+			status = "okay";
+		};
+	};
+};

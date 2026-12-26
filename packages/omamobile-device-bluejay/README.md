@@ -3,7 +3,7 @@
 
 **This package alone is not a supported Pixel 6a install.** It is the package
 `device/bluejay/device.conf` names, so `tools/build-rootfs` can build a 6a
-image with the `[omamobile]` repository configured. Version 0.2.0 has been
+image with the `[omamobile]` repository configured. Version 0.2.1 has been
 built and its `test/all` run on a laptop only: it has not been installed or
 booted on a phone.
 

@@ -1,0 +1,183 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Pixel 6a, first test on the published kernel: start one piece of hardware
+# by hand, over the USB SSH session, and say what the kernel made of it.
+#
+#   omamobile-bluejay-first-test status    what is loaded and bound; reads only
+#   omamobile-bluejay-first-test display   gs-decon takes the screen from simpledrm
+#   omamobile-bluejay-first-test touch     the ALIX touch controller
+#   omamobile-bluejay-first-test wifi      PCIe, then the BCM4389
+#
+# Nothing here runs at boot and nothing is enabled: omamobile-device-bluejay
+# keeps these modules out of coldplug, and each stage loads its own. A stage
+# runs once per boot and is not retried: if it fails, read the log it printed,
+# reboot, and do not unload or rebind. Keep the USB cable in; USB networking
+# is the way back if the screen or the radio goes wrong.
+#
+# The Wi-Fi and PCIe parameters are the ones the revised-kernel baseline used
+# on a 6a (bringup/revised/start.py at
+# latentoperator/omarchy-mobile@bringup/bluejay-daily-baseline-tested-20261114).
+# The display stage has never run on a phone.
+set -euo pipefail
+
+say() { printf '==> %s\n' "$*"; }
+die() { printf 'error: %s\n' "$*" >&2; exit 1; }
+
+[[ $(id -u) == 0 ]] || die "run as root"
+[[ $(tr '\0' '\n' < /proc/device-tree/compatible | head -n 1) == google,gs101-bluejay ]] ||
+  die "this is not a Pixel 6a"
+
+run=/run/omamobile-bluejay-first-test
+mkdir -p "$run"
+
+dt_okay() { # a node with no status property is enabled
+  local node=/proc/device-tree/$1
+  [[ -d $node ]] || return 1
+  [[ ! -e $node/status ]] || [[ $(tr -d '\0' < "$node/status") == ok* ]]
+}
+
+once() { # one attempt per boot
+  [[ ! -e $run/$1 ]] || die "the $1 stage already ran in this boot ($(cat "$run/$1")); reboot before another try"
+  echo started > "$run/$1"
+}
+
+since() { # the kernel log from this stage's start
+  journalctl -k -b --no-pager -o short-monotonic --since "$1" 2>/dev/null | tail -n "${2:-60}" || dmesg | tail -n "${2:-60}"
+}
+
+loaded() { [[ -d /sys/module/$1 ]]; }
+
+status() {
+  local m
+  say "kernel $(uname -r)"
+  for m in clk_acpm gs_dsim_cmd panel_samsung_s6e3fc3 gs_decon spi_s3c64xx salixp \
+           phy_gs201_pcie pcie_gs201 brcmfmac brcmfmac_wcc; do
+    printf '  %-24s %s\n' "$m" "$(loaded "$m" && echo loaded || echo -)"
+  done
+  say "DRM devices"
+  for m in /sys/class/drm/card*; do
+    [[ -e $m/device/driver ]] && printf '  %s %s\n' "${m##*/}" "$(basename "$(readlink -f "$m/device/driver")")"
+  done
+  say "device tree"
+  for m in "soc@0/display-controller@1c300000" "soc@0/dsi@1c2c0000" \
+           "soc@0/usi@10d400c0/spi@10d40000/touchscreen@0" \
+           "reserved-memory/dma-pool@c4000000" "soc@0/pcie@14520000" \
+           "soc@0/pcie@14520000/pcie@0,0/wifi@0,0"; do
+    printf '  %-52s %s\n' "$m" "$(dt_okay "$m" && echo okay || echo disabled)"
+  done
+  say "network interfaces: $(ls /sys/class/net | tr '\n' ' ')"
+}
+
+display() {
+  local start m
+  dt_okay "soc@0/display-controller@1c300000" && dt_okay "soc@0/dsi@1c2c0000" ||
+    die "DECON0 or DSIM0 is disabled in this DTB"
+  loaded gs_decon && die "gs_decon is already loaded"
+  once display
+  start=$(date '+%Y-%m-%d %H:%M:%S')
+  say "the screen will change: a text console replaces the boot picture if this works"
+  # gs-decon's clocks come from the ACPM clock driver. gs-dsim-cmd stays
+  # read-only (no allow_tx), so no DSI command goes to the panel: the
+  # bootloader's link and panel state are left as they are.
+  for m in clk_acpm gs_dsim_cmd panel_samsung_s6e3fc3; do
+    say "modprobe $m"
+    modprobe "$m"
+  done
+  say "modprobe gs_decon fbdev=1"
+  modprobe gs_decon fbdev=1
+  sleep 3
+  since "$start" 80 | grep -Ei 'decon|dsim|s6e3fc3|simple|drm|panel' || true
+  if [[ -e /sys/bus/platform/drivers/gs-decon/1c300000.display-controller ]] &&
+     since "$start" 200 | grep -q 'flip-only KMS on DECON0, 1080x2400'; then
+    echo passed > "$run/display"
+    say "passed: gs-decon registered 1080x2400 KMS. Is the console on the screen, and does it move when you type?"
+  else
+    echo failed > "$run/display"
+    die "gs-decon did not take the display; the lines above say where it stopped"
+  fi
+}
+
+touch_stage() {
+  local start
+  dt_okay "soc@0/usi@10d400c0/spi@10d40000/touchscreen@0" || die "the touch controller is disabled in this DTB"
+  loaded salixp && die "salixp is already loaded"
+  once touch
+  start=$(date '+%Y-%m-%d %H:%M:%S')
+  say "modprobe spi_s3c64xx"
+  modprobe spi_s3c64xx
+  say "modprobe salixp"
+  modprobe salixp
+  sleep 2
+  since "$start" 80 | grep -Ei 'alix|salixp|spi|usi|input:' || true
+  if grep -qs . /sys/bus/spi/drivers/salixp/*/input/input*/name 2>/dev/null; then
+    echo passed > "$run/touch"
+    say "passed: an input device is registered. Try it with: evtest (or libinput debug-events)"
+  else
+    echo failed > "$run/touch"
+    die "no touch input device; the lines above say where it stopped"
+  fi
+}
+
+wifi() {
+  local start endpoint=/sys/bus/pci/devices/0000:01:00.0 fw=brcmfmac4389c1-pcie.google,gs101-bluejay f i interfaces
+  dt_okay "reserved-memory/dma-pool@c4000000" && dt_okay "soc@0/pcie@14520000" &&
+    dt_okay "soc@0/pcie@14520000/pcie@0,0/wifi@0,0" ||
+    die "the Wi-Fi pool, PCIe controller or endpoint is disabled in this DTB"
+  loaded pcie_gs201 && die "pcie_gs201 is already loaded"
+  loaded brcmfmac && die "brcmfmac is already loaded"
+  for f in bin txt clm_blob; do
+    [[ -s /usr/lib/firmware/updates/brcm/$fw.$f || -s /usr/lib/firmware/brcm/$fw.$f ]] ||
+      die "no brcm/$fw.$f under /usr/lib/firmware: extract it from your own factory image (tools/extract-vendor-firmware -d bluejay) and copy it over first"
+  done
+  once wifi
+  start=$(date '+%Y-%m-%d %H:%M:%S')
+
+  say "PCIe PHY and controller"
+  modprobe phy_gs201_pcie trace=1 trace_delay_ms=20 check_tcxo=0
+  modprobe pcie_gs201 stop_after=5 trace=1 trace_delay_ms=20 use_ia=1 cmu_acg_off=0
+  for ((i = 0; i < 50; i++)); do [[ -e $endpoint/vendor ]] && break; sleep .1; done
+  if [[ ! -e $endpoint/vendor ]]; then
+    echo failed-link > "$run/wifi"
+    since "$start" 80 | grep -Ei 'pcie|phy|pci ' || true
+    die "no PCIe endpoint at 01:00.0: the link did not come up"
+  fi
+  [[ $(cat "$endpoint/vendor") == 0x14e4 && $(cat "$endpoint/device") == 0x4441 ]] || {
+    echo failed-id > "$run/wifi"
+    die "the endpoint is $(cat "$endpoint/vendor"):$(cat "$endpoint/device"), not the BCM4389 (14e4:4441)"
+  }
+  say "link up: 14e4:4441"
+
+  # Hold the endpoint while the driver loads, then bind it once.
+  echo bluejay-first-test-hold > "$endpoint/driver_override"
+  # feature_disable=16 hides P2P (BRCMF_FEAT_P2P), as in the tested baseline,
+  # so NetworkManager stays on the station path.
+  say "modprobe brcmfmac"
+  modprobe brcmfmac debug=6 feature_disable=16
+  modprobe brcmfmac_wcc
+  [[ ! -e $endpoint/driver ]] || die "the endpoint bound through the hold"
+  printf '\n' > "$endpoint/driver_override"
+  echo 0000:01:00.0 > /sys/bus/pci/drivers/brcmfmac/bind
+  shopt -s nullglob
+  for ((i = 0; i < 150; i++)); do
+    interfaces=("$endpoint"/net/*)
+    ((${#interfaces[@]})) && break
+    sleep .1
+  done
+  udevadm settle --timeout=10 || true
+  interfaces=("$endpoint"/net/*)
+  if ((${#interfaces[@]} != 1)); then
+    echo failed-firmware > "$run/wifi"
+    since "$start" 120 | grep -Ei 'brcmf|pcie|firmware' || true
+    die "no Wi-Fi interface: the firmware did not start"
+  fi
+  echo "passed ${interfaces[0]##*/}" > "$run/wifi"
+  say "passed: Wi-Fi interface ${interfaces[0]##*/}. Connect with: nmcli device wifi connect SSID --ask"
+}
+
+case ${1:-} in
+  status) status ;;
+  display) display ;;
+  touch) touch_stage ;;
+  wifi) wifi ;;
+  *) sed -n '3,9p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
+esac

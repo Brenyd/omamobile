@@ -135,3 +135,14 @@ Restore each unit's recorded enabled/masked state from `check.enabled` and
 `ready.enabled` (enable only a unit recorded as enabled; restore any prior
 mask). Keep the backup. These root-gate commands do not stage the rest of the
 historical hardware stack and do not qualify a revised kernel.
+
+## First test on the published kernel (not executed)
+
+`bin/omamobile-bluejay-first-test` is separate from the pinned helpers above:
+it has no release or module pins and is run by hand over USB SSH, one stage
+per boot attempt (`status`, `display`, `touch`, `wifi`). It expects an image
+built from the descriptor's `DTB_OVERLAYS` (the reviewed Wi-Fi path and
+`input-reviewed`) and a kernel with the Bluejay panel and the 1080x2400
+gs-decon mode set, which are not in the published kernel yet. The Wi-Fi and
+PCIe parameters are the revised baseline's; the display stage has never run
+on a phone. It enables nothing and writes only under `/run`.

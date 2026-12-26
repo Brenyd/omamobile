@@ -317,7 +317,7 @@ Usage: extract-vendor-firmware [-d DEV] [-o OUTDIR] [-w WORKDIR] [-f] SOURCE
   -o DIR   staging root to write into (default: ./out/vendor-firmware); a
            successful run replaces this script's earlier outputs there
   -w DIR   scratch directory for the ~1 GB vendor.img (default: a temp dir in \$TMPDIR)
-  -d DEV   cheetah (default), panther, lynx, raven, tegu, komodo, husky, akita, kodiak, dipper or enchilada
+  -d DEV   cheetah (default), panther, lynx, raven, bluejay, tegu, komodo, husky, akita, kodiak, dipper or enchilada
   -r RADIO komodo: add Wi-Fi and Bluetooth for G6BB_V27_KM4 (BCM4390 B1)
            only if you have identified this module on your phone. Without -r
            only cs40l26.wmfw is staged, replacing any earlier output
@@ -388,6 +388,19 @@ case $DEVICE_OPT in
       "firmware/m3.bin|$ATH11K_FW/m3.bin"
       "firmware/regdb.bin|$ATH11K_FW/regdb.bin"
       "firmware/bdwlan.elf|$ATH11K_FW/board-2.bin"
+    ) ;;
+  bluejay)
+    # Pixel 6a: Wi-Fi only so far, and the AoC's sensor registry. The source
+    # names are the ones device/bluejay/WIFI-PLAN.md records from the tested
+    # phone's own stock vendor (bcmdhd4389.bin, bcmdhd.cal and the _ROW CLM);
+    # this case has not been run against a factory image yet.
+    BOARD="google,gs101-bluejay"
+    DEVICE="bluejay"
+    BT_CHIP=""
+    MAP=(
+      "firmware/bcmdhd4389.bin|brcm/$FW_BASE.$BOARD.bin"
+      "firmware/bcmdhd.cal|brcm/$FW_BASE.$BOARD.txt"
+      "firmware/bcmdhd_clm.blob_ROW|brcm/$FW_BASE.$BOARD.clm_blob"
     ) ;;
   raven)
     # Pixel 6 Pro: Wi-Fi, Bluetooth, the AoC, the speaker amplifiers'
@@ -556,7 +569,7 @@ case $DEVICE_OPT in
       "bluetooth/image/crnv21.bin|qca/OnePlus/enchilada/crnv21.bin"
       "bluetooth/image/crbtfw21.tlv|qca/crbtfw21.tlv"
     ) ;;
-  *) die "unknown device $DEVICE_OPT (cheetah, panther, lynx, raven, tegu, komodo, husky, akita, kodiak, dipper or enchilada)" ;;
+  *) die "unknown device $DEVICE_OPT (cheetah, panther, lynx, raven, bluejay, tegu, komodo, husky, akita, kodiak, dipper or enchilada)" ;;
 esac
 [[ $DEVICE == komodo || -z $RADIO ]] || die "-r is for komodo only"
 [[ $DEVICE == husky || -z $SKU ]] || die "-s is for husky only"
